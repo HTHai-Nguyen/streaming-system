@@ -1,0 +1,27 @@
+services:
+  mediamtx:
+    image: ${MEDIAMTX_IMAGE}
+    container_name: mediamtx
+    restart: always
+    ports:
+      - "${HLS_PORT}:${HLS_PORT}" 
+      - "${RTSP_PORT}:${RTSP_PORT}"
+      - "${RTMP_PORT}:${RTMP_PORT}"
+      - "${WEBRTC_PORT}:${WEBRTC_PORT}"
+      - "${WEBRTC_UDP_PORT}:${WEBRTC_UDP_PORT}/udp"
+      - "${METRICS_PORT}:${METRICS_PORT}"
+      - "${PLAYBACK_PORT}:${PLAYBACK_PORT}"
+    
+    # api port used only via internal network      
+    # - "${API_PORT}:${API_PORT}"
+    
+    volumes:
+      - ./mediamtx/mediamtx.yml:/mediamtx.yml:ro
+      - ./data:/data
+    networks:
+      - mediamtx
+
+networks:
+  mediamtx:
+    external: false
+    name: "mediamtx"

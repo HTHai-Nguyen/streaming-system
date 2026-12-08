@@ -1,0 +1,73 @@
+# General
+logLevel: info
+logDestinations: [stdout]
+
+# RTSP
+rtsp: yes
+rtspAddress: :8554
+
+# RTMP
+rtmp: yes
+rtmpAddress: :1935
+
+# HLS
+hls: yes
+hlsAddress: :8888
+# hlsVariant: lowLatency
+hlsVariant: mpegts
+hlsSegmentCount: 7
+hlsSegmentDuration: 2s
+hlsPartDuration: 200ms
+
+# WebRTC
+webrtc: yes
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+
+# Disable unnecessary protocols
+srt: no
+
+# Authentication
+authMethod: internal
+
+authInternalUsers:
+  # OBS publisher
+  - user: obs
+    pass: {your_password}
+    ips: []
+    permissions:
+      - action: publish
+        path: live
+
+  # Public viewers
+  - user: any
+    pass:
+    ips: 
+      - 127.0.0.1
+      - ::1
+    permissions:
+      - action: read
+      - action: api
+      - action: metrics
+        path: live
+
+# API disabled
+api: yes
+apiAddress: 127.0.0.1:9997
+
+# Metrics disabled
+metrics: yes
+metricsAddress: 127.0.0.1:9998
+
+# PPROF disabled
+pprof: no
+
+# Paths
+paths:
+  live:
+    source: publisher
+    overridePublisher: no
+    maxReaders: 50
+    forward:
+      - dest: rtmp://{website}/live#{Stream_key}
+
