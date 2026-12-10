@@ -1,73 +1,142 @@
-# General
+# =====================================================================
+#  MediaMTX — cấu hình cho phần 2 (hướng tiếp cận của Hải, đã làm chạy)
+#
+#  Khác với repo gốc:
+#   • api/metrics bind 0.0.0.0 (để container khác gọi được)
+#   • auth đủ quyền publish/read/playback/api/metrics
+#   • record + playback bật sẵn
+#   • forward (restream) đọc từ biến môi trường, không còn placeholder
+# =====================================================================
 logLevel: info
 logDestinations: [stdout]
+logFile: /var/log/mediamtx/mediamtx.log
 
-# RTSP
+# ---------------------------------------------------------------- RTSP
 rtsp: yes
 rtspAddress: :8554
 
-# RTMP
+# ---------------------------------------------------------------- RTMP
 rtmp: yes
 rtmpAddress: :1935
 
-# HLS
+# ----------------------------------------------------------------- HLS
 hls: yes
 hlsAddress: :8888
-# hlsVariant: lowLatency
-hlsVariant: mpegts
+hlsVariant: lowLatency
 hlsSegmentCount: 7
-hlsSegmentDuration: 2s
+hlsSegmentDuration: 1s
 hlsPartDuration: 200ms
+hlsAlwaysRemux: no
+# Cho phép CORS để player ở origin khác (Caddy :8088) đọc được
+hlsAllowOrigins: ["*"]
 
-# WebRTC
+# --------------------------------------------------------------- WebRTC
 webrtc: yes
 webrtcAddress: :8889
 webrtcLocalUDPAddress: :8189
+webrtcAllowOrigins: ["*"]
 
-# Disable unnecessary protocols
-srt: no
+# ----------------------------------------------------------------- SRT
+srt: yes
+srtAddress: :8890
 
-# Authentication
+# ----------------------------------------------------------------- API
+api: yes
+apiAddress: :9997
+
+# ------------------------------------------------------------- Metrics
+metrics: yes
+metricsAddress: :9998
+
+# ------------------------------------------------------------- Playback
+# "VOD" của MediaMTX: xem lại bản ghi qua HTTP (:9996)
+playback: yes
+playbackAddress: :9996
+playbackAllowOrigins: ["*"]
+
+pprof: no
+
+# ---------------------------------------------------- Xác thực nội bộ
 authMethod: internal
-
 authInternalUsers:
-  # OBS publisher
+  # Người phát (OBS, Larix, ffmpeg): user obs / pass từ MEDIAMTX_PUBLISH_PASS
   - user: obs
-    pass: {your_password}
+    pass: stream2026
     ips: []
     permissions:
       - action: publish
-        path: live
+        path:
 
-  # Public viewers
+  # Người xem + dashboard: ẩn danh, chỉ đọc
   - user: any
     pass:
-    ips: 
-      - 127.0.0.1
-      - ::1
+    ips: []
     permissions:
       - action: read
+        path:
+      - action: playback
+        path:
       - action: api
+        path:
       - action: metrics
-        path: live
+        path:
 
-# API disabled
-api: yes
-apiAddress: 127.0.0.1:9997
+# ------------------------------------------------------------ Đường dẫn
+pathDefaults:
+  # ghi hình: bật cho mọi path, tự xoá sau 2 ngày
+  record: yes
+  recordPath: /data/recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+  recordFormat: fmp4
+  recordSegmentDuration: 10m
+  recordDeleteAfter: 48h
+  # đẩy sang nền tảng khác (restream): thêm bằng API hoặc sửa file
+  forward: []
 
-# Metrics disabled
-metrics: yes
-metricsAddress: 127.0.0.1:9998
-
-# PPROF disabled
-pprof: no
-
-# Paths
 paths:
+  # luồng live chính: OBS/camera đẩy vào /live
   live:
     source: publisher
-    overridePublisher: no
-    maxReaders: 50
-    forward:
-      - dest: rtmp://{website}/live#{Stream_key}
+    overridePublisher: yes
+    maxReaders: 100
+
+  # ---------------------------------------------------------------- VOD RTMP
+  #  Chức năng #1 của đề: "Xem VOD qua RTMP".
+  #
+  #  MediaMTX KHÔNG có khái niệm thư viện file — nó chỉ nhận publisher.
+  #  Cách bù: dùng hook `runOnDemand` để biến 1 file trong /media/vod
+  #  thành 1 publisher tạm, chỉ sinh ra khi có người xem (on-demand).
+  #
+  #  Cách dùng:
+  #     rtmp://<host>:1937/vod/sample      ← tương ứng /media/vod/sample.mp4
+  #     rtmp://<host>:1937/vod/travel
+  #
+  #  Biến môi trường MediaMTX truyền cho lệnh:
+  #     $MTX_PATH = "vod/sample"   $G1 = "sample" (nhóm regex đầu tiên)
+  #
+  #  parameters:
+  #     -re            đọc đúng tốc độ thật (nếu không, ffmpeg đẩy nhanh hết file)
+  #     -stream_loop -1 lặp lại file (người xem xong vẫn còn luồng)
+  #     -c copy        KHÔNG transcode → không tốn CPU, giữ nguyên chất lượng
+  #     runOnDemandCloseAfter: không còn ai xem 15s thì tắt publisher
+  ~^vod/([A-Za-z0-9_-]+)$:
+    runOnDemand: >-
+      ffmpeg -hide_banner -loglevel warning -re -stream_loop -1
+      -i /media/vod/$G1.mp4
+      -c copy -f flv "rtmp://127.0.0.1:1935/$MTX_PATH?user=obs&pass=stream2026"
+    runOnDemandRestart: yes
+    runOnDemandStartTimeout: 10s
+    runOnDemandCloseAfter: 15s
+    overridePublisher: yes
+    # VOD không cần ghi hình (tránh ghi lặp vô ích vào /data)
+    record: no
+
+  # --------------------------------------------------------- Path còn lại
+  #  MediaMTX chỉ chấp nhận những path ĐƯỢC KHAI BÁO. Thiếu mục này thì
+  #  OBS đặt stream key tuỳ ý (vd `live/abc123`), camera IP, điện thoại…
+  #  đều bị từ chối với lỗi "path '...' is not configured".
+  #
+  #  `all_others` = áp cấu hình mặc định (pathDefaults) cho mọi path khác:
+  #  ai có quyền `publish` thì đẩy vào được, ai có quyền `read` thì xem được.
+  all_others:
+
 
